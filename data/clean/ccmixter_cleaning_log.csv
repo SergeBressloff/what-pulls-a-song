@@ -1,0 +1,17 @@
+step,count
+uploads downloaded,51809
+  remix,33425
+  sample,11473
+  acappella,5337
+  other,1574
+remixes with a BPM entered,27680
+"remixes with a valid BPM (numeric, 40-250)",26709
+parent links listed,49714
+  dropped: parent not in the data (deleted),1753
+  dropped: parent uploaded after the child,117
+parent links kept,47844
+remixes with a valid BPM and a model parent with a valid BPM,20879
+  of which self-remixes (left out of pair analyses),18
+"  of which single-parent, not self (main pair set)",12329
+  of which with a remixer prior (3+ other remixes),18843
+remixes in chains of 2+ steps,3769
