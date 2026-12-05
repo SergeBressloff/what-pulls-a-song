@@ -1,23 +1,13 @@
-"""ccMixter remix lineages: download, cleaning and the tables used in the notebook.
+"""ccMixter remixes: download, cleaning and the tables used in the notebook.
 
-Cleaning rules (frozen 2026-12-05):
-- Upload kind from tags: 'remix', else 'acappella', else 'sample' (sample or stem), else 'other'.
-- BPM: a plain number typed by the uploader; anything else, and values outside 40-250, count as missing.
-- Parent links are dropped when the parent is not in the data (deleted upload) or was uploaded after
-  the child (same timestamp: higher id counts as later). The remaining graph is acyclic.
-- Model parent of a remix: among parents with a valid BPM, the first remix, else the first a cappella,
-  else the first other upload.
-- Single-parent remix: exactly one parent listed, a source count of 1 (or none recorded), and that parent
-  kept by the rule above. The main pair analyses use single-parent remixes; all remixes with a model
-  parent are the sensitivity set.
-- Chains follow model parents upward until a parent has no model parent; the top is the chain's root.
-  Few chains of 3+ steps are single-parent at every step, so chain analyses use model parents and
-  the all-single-parent chains are a check.
-- Self-remixes (same user as the parent) stay in the graph but are flagged and left out of pair analyses.
-- Step classes, on d = log2(remix BPM / parent BPM): keep if |d| < 0.015 (within about 1%),
-  octave if ||d| - 1| < 0.03 (doubled or halved), change otherwise.
-- Remixer prior: median log2 BPM of the remixer's other remixes with a valid BPM (leave-one-out),
-  defined when there are at least 3 of them.
+Cleaning rules:
+- Tempo is the BPM typed by the uploader. Anything that is not a number between 40 and 250 is missing.
+- A remix's source: if it lists several, the first that is itself a remix (so chains can be traced),
+  else the first a cappella, else the first listed. Only sources with a tempo count; sources deleted
+  from the site are ignored.
+- Step classes on d = log2(remix BPM / source BPM): 'keep' if the tempo is the same allowing for
+  rounding (|d| < 0.015, about 1%), 'octave' if exactly doubled or halved (||d| - 1| < 0.03),
+  'change' otherwise.
 """
 
 import http.client
@@ -25,7 +15,6 @@ import json
 import re
 import time
 import urllib.request
-from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -114,15 +103,6 @@ def _bpm(v):
     return x if BPM_RANGE[0] <= x <= BPM_RANGE[1] else np.nan
 
 
-def _seconds(ps):
-    if not ps or ":" not in str(ps):
-        return np.nan
-    parts = str(ps).split(":")
-    if not all(p.isdigit() for p in parts):
-        return np.nan
-    return float(sum(int(p) * 60 ** i for i, p in enumerate(reversed(parts))))
-
-
 def load_raw(raw_dir):
     rows = []
     for f in sorted(Path(raw_dir).glob("page_*.jsonl")):
@@ -131,99 +111,88 @@ def load_raw(raw_dir):
 
 
 def build(raw_dir):
-    """Return (uploads, edges, pairs, chains, log) as DataFrames plus a list of cleaning counts."""
+    """Return the uploads, pairs and chains tables and a cleaning log."""
     raw = load_raw(raw_dir)
-    log = [("uploads downloaded", len(raw))]
     up = pd.DataFrame({
         "id": [u["id"] for u in raw],
         "user": [u["user"] for u in raw],
         "date": pd.to_datetime([u["date"] for u in raw], format="%a, %b %d, %Y @ %I:%M %p", errors="coerce"),
         "kind": [_kind(_tags(u)) for u in raw],
-        "bpm_entered": [u["bpm"] not in (None, 0, "0", "") for u in raw],
         "bpm": [_bpm(u["bpm"]) for u in raw],
-        "sec": [_seconds(u["length"]) for u in raw],
         "genres": [";".join(sorted(g for g in _tags(u) if g in GENRES)) for u in raw],
-        "n_listed": [len(u["parents"]) for u in raw],
-        "num_sources": [pd.to_numeric(u["num_sources"], errors="coerce") for u in raw],
+        "sources": [[p for p in u["parents"] if isinstance(p, int)] for u in raw],
     }).drop_duplicates("id").set_index("id")
-    log += [(f"  {k}", int(v)) for k, v in up["kind"].value_counts().items()]
-    rem = up["kind"] == "remix"
-    log.append(("remixes with a BPM entered", int((rem & up["bpm_entered"]).sum())))
-    log.append(("remixes with a valid BPM (numeric, 40-250)", int((rem & up["bpm"].notna()).sum())))
+    up["sources"] = [[p for p in ps if p in up.index] for ps in up["sources"]]
+    up["n_sources"] = up["sources"].str.len()
+    up["source"] = [_pick_source(ps, up) for ps in up["sources"]]
+    up["generation"] = _generations(up["sources"].to_dict())
+    up["n_remixes"] = pd.Series([p for ps in up["sources"] for p in ps]).value_counts().reindex(up.index).fillna(0).astype(int)
 
-    links = pd.DataFrame([(p, u["id"], k) for u in raw for k, p in enumerate(u["parents"])],
-                         columns=["parent", "child", "order"])
-    links = links[pd.to_numeric(links["parent"], errors="coerce").notna()].astype({"parent": int})
-    links = links.drop_duplicates(["parent", "child"])
-    log.append(("parent links listed", len(links)))
-    known = links["parent"].isin(up.index)
-    log.append(("  dropped: parent not in the data (deleted)", int((~known).sum())))
-    links = links[known]
-    pd_, cd_ = up.loc[links["parent"], "date"].to_numpy(), up.loc[links["child"], "date"].to_numpy()
-    later = (pd_ > cd_) | ((pd_ == cd_) & (links["parent"].to_numpy() > links["child"].to_numpy()))
-    log.append(("  dropped: parent uploaded after the child", int(later.sum())))
-    edges = links[~later].copy()
-    edges["self"] = up.loc[edges["parent"], "user"].to_numpy() == up.loc[edges["child"], "user"].to_numpy()
-    log.append(("parent links kept", len(edges)))
-
-    kids = edges.groupby("parent").size()
-    up["n_children"] = kids.reindex(up.index).fillna(0).astype(int)
-    par = edges.sort_values(["child", "order"]).groupby("child")["parent"].apply(list)
-    up["generation"] = _generations(up, par)
-
-    ok = up["bpm"].notna()
-    model = {}
-    for c, ps in par.items():
-        cand = [p for p in ps if ok[p]]
-        if not cand:
-            continue
-        k = up.loc[cand, "kind"].to_numpy()
-        pick = [p for p, kk in zip(cand, k) if kk == "remix"] or [p for p, kk in zip(cand, k) if kk == "acappella"] or cand
-        model[c] = pick[0]
-    up["model_parent"] = pd.Series(model, dtype="Int64").reindex(up.index)
-    n_kept = par.reindex(up.index).apply(lambda v: len(v) if isinstance(v, list) else 0)
-    up["single_parent"] = (up["n_listed"] == 1) & (n_kept == 1) & (up["num_sources"].isna() | (up["num_sources"] <= 1))
-
-    pairs = _pairs(up, edges)
-    log.append(("remixes with a valid BPM and a model parent with a valid BPM", len(pairs)))
-    log.append(("  of which self-remixes (left out of pair analyses)", int(pairs["self"].sum())))
-    log.append(("  of which single-parent, not self (main pair set)", int((pairs["single_parent"] & ~pairs["self"]).sum())))
-    log.append(("  of which with a remixer prior (3+ other remixes)", int(pairs["prior"].notna().sum())))
+    pairs = _pairs(up)
     chains = _chains(up)
-    log.append(("remixes in chains of 2+ steps", int((chains["steps"] >= 2).sum())))
-    return up.reset_index(), edges.reset_index(drop=True), pairs, chains, pd.DataFrame(log, columns=["step", "count"])
+    rem = up["kind"] == "remix"
+    log = pd.DataFrame([
+        ("uploads", len(up)),
+        ("  remixes", int(rem.sum())),
+        ("  a cappellas", int((up["kind"] == "acappella").sum())),
+        ("  samples and other", int(up["kind"].isin(["sample", "other"]).sum())),
+        ("remixes with a tempo (a number between 40 and 250 BPM)", int((rem & up["bpm"].notna()).sum())),
+        ("remix-source pairs, both with a tempo", len(pairs)),
+        ("  same tempo (keep)", int((pairs["step"] == "keep").sum())),
+        ("  double or half (set aside)", int((pairs["step"] == "octave").sum())),
+        ("  changed tempo", int((pairs["step"] == "change").sum())),
+        ("remixes 2 or more steps down a chain", int((chains["steps"] >= 2).sum())),
+    ], columns=["step", "count"])
+    up = up.drop(columns="sources").reset_index()
+    return up, pairs, chains, log
 
 
-def _generations(up, par):
+def _pick_source(ps, up):
+    ps = [p for p in ps if pd.notna(up.at[p, "bpm"])]
+    for kind in ("remix", "acappella"):
+        hit = [p for p in ps if up.at[p, "kind"] == kind]
+        if hit:
+            return hit[0]
+    return ps[0] if ps else pd.NA
+
+
+def _generations(sources):
     gen = {}
-    for i in up.reset_index().sort_values(["date", "id"])["id"]:
-        ps = par.get(i, [])
-        gen[i] = 1 + max(gen[p] for p in ps) if ps else 0
-    return pd.Series(gen).reindex(up.index)
+    for start in sources:
+        stack = [start]
+        while stack:
+            i = stack[-1]
+            todo = [p for p in sources.get(i, []) if p not in gen and p not in stack]
+            if todo:
+                stack += todo
+                continue
+            gen[i] = 1 + max((gen.get(p, 0) for p in sources.get(i, [])), default=-1)
+            stack.pop()
+    return pd.Series(gen)
 
 
-def _pairs(up, edges):
-    r = up[(up["kind"] == "remix") & up["bpm"].notna() & up["model_parent"].notna()]
-    p = up.loc[r["model_parent"].astype(int)]
+def _pairs(up):
+    r = up[(up["kind"] == "remix") & up["bpm"].notna() & up["source"].notna()]
+    s = up.loc[r["source"].astype(int)]
     out = pd.DataFrame({
-        "remix": r.index, "parent": p.index, "user": r["user"].to_numpy(), "parent_user": p["user"].to_numpy(),
-        "date": r["date"].to_numpy(), "parent_kind": p["kind"].to_numpy(), "single_parent": r["single_parent"].to_numpy(),
+        "remix": r.index, "source": s.index, "user": r["user"].to_numpy(), "date": r["date"].to_numpy(),
+        "source_kind": s["kind"].to_numpy(), "n_sources": r["n_sources"].to_numpy(),
         "generation": r["generation"].to_numpy(), "genres": r["genres"].to_numpy(),
-        "bpm_parent": p["bpm"].to_numpy(), "bpm_remix": r["bpm"].to_numpy(),
+        "bpm_source": s["bpm"].to_numpy(), "bpm_remix": r["bpm"].to_numpy(),
     })
-    out["self"] = out["user"] == out["parent_user"]
-    out["x_parent"] = np.log2(out["bpm_parent"])
+    out["x_source"] = np.log2(out["bpm_source"])
     out["x_remix"] = np.log2(out["bpm_remix"])
-    out["d"] = out["x_remix"] - out["x_parent"]
+    out["d"] = out["x_remix"] - out["x_source"]
     out["step"] = np.select([out["d"].abs() < KEEP_TOL, (out["d"].abs() - 1).abs() < OCTAVE_TOL],
                             ["keep", "octave"], "change")
-    prior, n = _loo_prior(up)
-    out["prior"] = out["remix"].map(prior)
-    out["prior_n"] = out["remix"].map(n).astype(int)
+    prior, n = usual_tempo(up)
+    out["usual_tempo"] = out["remix"].map(prior)
+    out["usual_tempo_n"] = out["remix"].map(n).astype(int)
     return out
 
 
-def _loo_prior(up):
+def usual_tempo(up):
+    """A remixer's usual tempo for each remix: median log2 BPM of their other remixes (at least 3)."""
     r = up[(up["kind"] == "remix") & up["bpm"].notna()]
     x = np.log2(r["bpm"])
     prior, n = {}, {}
@@ -236,17 +205,16 @@ def _loo_prior(up):
 
 
 def _chains(up):
-    mp = up["model_parent"].dropna().astype(int).to_dict()
-    single = up["single_parent"].to_dict()
+    """For each remix with a tempo, follow sources upward to the root of its chain."""
+    src = up["source"].dropna().astype(int).to_dict()
     rows = []
     for i in up.index[(up["kind"] == "remix") & up["bpm"].notna()]:
-        line, all_single = [i], True
-        while line[-1] in mp and mp[line[-1]] not in line:
-            all_single &= bool(single[line[-1]])
-            line.append(mp[line[-1]])
+        line = [i]
+        while line[-1] in src and src[line[-1]] not in line:
+            line.append(src[line[-1]])
         if len(line) >= 2:
-            rows.append((i, line[-1], len(line) - 1, all_single))
-    ch = pd.DataFrame(rows, columns=["remix", "root", "steps", "all_single"])
+            rows.append((i, line[-1], len(line) - 1))
+    ch = pd.DataFrame(rows, columns=["remix", "root", "steps"])
     ch["x_root"] = np.log2(up.loc[ch["root"], "bpm"].to_numpy())
     ch["x_remix"] = np.log2(up.loc[ch["remix"], "bpm"].to_numpy())
     ch["kept_root"] = (ch["x_remix"] - ch["x_root"]).abs() < KEEP_TOL

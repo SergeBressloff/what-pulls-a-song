@@ -11,7 +11,6 @@ RAW = ROOT / "data" / "raw"
 CLEAN = ROOT / "data" / "clean"
 TABLES = {
     "uploads": ("ccmixter_uploads.csv.gz", ["date"]),
-    "edges": ("ccmixter_edges.csv.gz", []),
     "pairs": ("ccmixter_pairs.csv.gz", ["date"]),
     "chains": ("ccmixter_chains.csv.gz", []),
     "remix_log": ("ccmixter_cleaning_log.csv", []),
@@ -31,7 +30,9 @@ def build(raw=RAW, clean=CLEAN, fetch=False):
             ccmixter.crawl(raw / "ccmixter")
         covers.download(raw)
     clean.mkdir(parents=True, exist_ok=True)
-    out = dict(zip(["uploads", "edges", "pairs", "chains", "remix_log"], ccmixter.build(raw / "ccmixter")))
+    for old in clean.iterdir():
+        old.unlink()
+    out = dict(zip(["uploads", "pairs", "chains", "remix_log"], ccmixter.build(raw / "ccmixter")))
     out.update(zip(["covers", "duplicates", "datacos", "population", "cover_log"], covers.build(raw)))
     for key, (name, _) in TABLES.items():
         out[key].to_csv(clean / name, index=False)

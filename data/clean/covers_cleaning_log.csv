@@ -1,15 +1,8 @@
 step,count
-MSD tracks,1000000
-  with a year and longer than 30 s,512837
-SecondHandSongs cliques (works),5854
-  tracks listed,18196
-  works: kept,3919
-  works: fewer than 2 usable versions,1693
-  works: earliest year shared by 2+ versions,188
-  works: original title flagged,54
-  pair: cover title flagged (dropped),76
-  pair: same artist as original (dropped),11
-cover pairs (original -> later version),7089
-  with the cover released 1955-2010 (era analyses),7082
-duplicate pairs (same artist and title),52606
-"Da-TACOS pairs (true original, MusicBrainz lengths)",376
+songs with cover lists (SecondHandSongs),5854
+  skipped: fewer than 2 versions with a year in the MSD,1693
+  skipped: two versions share the earliest year,188
+  kept,3970
+original-cover pairs,7248
+duplicate pairs (same artist and title),53209
+Da-TACOS pairs (check),376

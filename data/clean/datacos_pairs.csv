@@ -1,4 +1,4 @@
-work,artist_o,artist_c,title,year_o,year_c,sec_o,sec_c,x_o,x_c
+song,artist_o,artist_c,title,year_o,year_c,sec_o,sec_c,x_o,x_c
 W_173325,Lucio Dalla,Federico Fiumani,Tu parlavi una lingua meravigliosa,1975.0,1994,232.0,236.0,7.857980995127572,7.882643049361842
 W_71333,Tim Buckley,Comebuckley,Pleasant Street,1967.0,1987,317.333,304.533,8.309853747150024,8.25045476062141
 W_165198,Ken Boothe,Aswad,Freedom Street,1970.0,1999,173.0,183.066,7.434628227636725,7.516220060723332
