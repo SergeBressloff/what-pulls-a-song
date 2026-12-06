@@ -19,10 +19,14 @@ uv run python build_data.py --fetch   # download missing raw files first
 	- `ccmixter.py`: crawler and cleaning rules for the remix data.
 	- `covers.py`: download and cleaning rules for the cover data.
 	- `data.py`: builds and loads the clean tables.
+	- `stats.py`: small statistical helpers (pull fit, cluster bootstrap, binned medians).
+	- `abm.py`: agent-based model of tempo on the observed remix trees, and its summary statistics.
+	- `inference.py`: BayesFlow training and posterior sampling for the ABM.
 	- `style.py`: figure style.
 - `data/raw/ccmixter/`: the ccMixter API crawl of 11 November 2026 (51,809 uploads).
 - `data/raw/msd/`, `data/raw/datacos/`: not in the repository (MSD research licence; Da-TACOS CC BY-NC-SA). `build_data.py --fetch` downloads them.
 - `data/clean/`: derived tables and cleaning logs.
+- `data/abm/`: the ABM's 41,000 simulations and the trained BayesFlow network; delete them to redo both (about six minutes).
 - `figs/`: figures saved by the notebook.
 
 ## Data sources
