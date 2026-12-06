@@ -27,5 +27,5 @@ uv run python build_data.py --fetch   # download missing raw files first
 
 ## Data sources
 - ccMixter Query API, `ccmixter.org/api/query`. Uploads are under Creative Commons licences.
-- Bertin-Mahieux et al. (2011), Million Song Dataset summary file, duplicates list and SecondHandSongs cover lists.
+- Bertin-Mahieux et al. (2011), Million Song Dataset summary file and SecondHandSongs cover lists.
 - Yesiler et al. (2019), Da-TACOS cover-analysis metadata, Zenodo record 4717628.

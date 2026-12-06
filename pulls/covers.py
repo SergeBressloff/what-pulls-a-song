@@ -1,10 +1,9 @@
-"""Cover versions and song length: Million Song Dataset + SecondHandSongs, MSD duplicates, Da-TACOS.
+"""Cover versions and song length: Million Song Dataset + SecondHandSongs, and Da-TACOS as a check.
 
 Cleaning rules:
 - A version counts if it has a release year and lasts at least 30 s.
 - A song's original is its earliest version. If two versions share the earliest year, the song is skipped.
 - A cover is any later version by another artist.
-- Duplicates (measurement-noise baseline): the first two versions of each same-artist, same-title MSD group.
 - Da-TACOS check: the original is the performance by the song's own artist; the cover must not predate it.
 """
 
@@ -21,7 +20,6 @@ import pandas as pd
 MIN_SEC = 30
 SOURCES = {
     "msd/msd_summary_file.h5": "http://millionsongdataset.com/sites/default/files/AdditionalFiles/msd_summary_file.h5",
-    "msd/msd_duplicates.txt": "http://millionsongdataset.com/sites/default/files/AdditionalFiles/msd_duplicates.txt",
     "msd/shs_dataset_train.txt": "https://raw.githubusercontent.com/tbertinmahieux/MSongsDB/master/Tasks_Demos/CoverSongs/shs_dataset_train.txt",
     "msd/shs_dataset_test.txt": "https://raw.githubusercontent.com/tbertinmahieux/MSongsDB/master/Tasks_Demos/CoverSongs/shs_dataset_test.txt",
     "datacos/da-tacos_metadata.zip": "https://zenodo.org/api/records/4717628/files/da-tacos_metadata.zip/content",
@@ -81,21 +79,8 @@ def load_songs(raw_dir):
     return songs
 
 
-def load_duplicate_groups(raw_dir):
-    groups, cur = [], None
-    for line in (Path(raw_dir) / "msd" / "msd_duplicates.txt").read_text(errors="ignore").splitlines():
-        if line.startswith("#") or not line.strip():
-            continue
-        if line.startswith("%"):
-            cur = []
-            groups.append(cur)
-        else:
-            cur.append(line.strip())
-    return groups
-
-
 def build(raw_dir):
-    """Return the cover pairs, duplicate pairs, Da-TACOS pairs, the MSD population and a cleaning log."""
+    """Return the cover pairs, Da-TACOS pairs, the MSD population and a cleaning log."""
     msd = load_msd(raw_dir)
     songs = load_songs(raw_dir)
     rows, tied, too_few = [], 0, 0
@@ -118,15 +103,6 @@ def build(raw_dir):
     pairs["x_o"], pairs["x_c"] = np.log2(pairs["sec_o"]), np.log2(pairs["sec_c"])
     pairs["decade_c"] = pairs["year_c"] // 10 * 10
 
-    drows = []
-    for k, g in enumerate(load_duplicate_groups(raw_dir)):
-        g = [t for t in g if t in msd.index and msd.at[t, "sec"] >= MIN_SEC]
-        if len(g) >= 2:
-            a, b = msd.loc[g[0]], msd.loc[g[1]]
-            drows.append((k, g[0], g[1], a["artist"], a["title"], a["sec"], b["sec"]))
-    dup = pd.DataFrame(drows, columns=["group", "track_a", "track_b", "artist", "title", "sec_a", "sec_b"])
-    dup["x_a"], dup["x_b"] = np.log2(dup["sec_a"]), np.log2(dup["sec_b"])
-
     dc = _datacos(raw_dir)
 
     pop = msd[msd["counts"]][["year", "sec"]].copy()
@@ -140,10 +116,9 @@ def build(raw_dir):
         ("  skipped: two versions share the earliest year", tied),
         ("  kept", pairs["song"].nunique()),
         ("original-cover pairs", len(pairs)),
-        ("duplicate pairs (same artist and title)", len(dup)),
         ("Da-TACOS pairs (check)", len(dc)),
     ], columns=["step", "count"])
-    return pairs, dup, dc, pop.reset_index(), log
+    return pairs, dc, pop.reset_index(), log
 
 
 def _datacos(raw_dir):

@@ -15,7 +15,6 @@ TABLES = {
     "chains": ("ccmixter_chains.csv.gz", []),
     "remix_log": ("ccmixter_cleaning_log.csv", []),
     "covers": ("cover_pairs.csv.gz", []),
-    "duplicates": ("duplicate_pairs.csv.gz", []),
     "datacos": ("datacos_pairs.csv", []),
     "population": ("msd_population.csv.gz", []),
     "cover_log": ("covers_cleaning_log.csv", []),
@@ -33,9 +32,10 @@ def build(raw=RAW, clean=CLEAN, fetch=False):
     for old in clean.iterdir():
         old.unlink()
     out = dict(zip(["uploads", "pairs", "chains", "remix_log"], ccmixter.build(raw / "ccmixter")))
-    out.update(zip(["covers", "duplicates", "datacos", "population", "cover_log"], covers.build(raw)))
+    out.update(zip(["covers", "datacos", "population", "cover_log"], covers.build(raw)))
     for key, (name, _) in TABLES.items():
-        out[key].to_csv(clean / name, index=False)
+        gz = {"method": "gzip", "mtime": 0} if name.endswith(".gz") else None
+        out[key].to_csv(clean / name, index=False, compression=gz)
     return out
 
 
