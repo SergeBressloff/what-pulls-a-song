@@ -34,3 +34,22 @@ def binned(x, y, edges, min_n=20):
     out = g.agg(n=("y", "size"), x=("x", "median"), y=("y", "median"))
     return out[out["n"] >= min_n]
 
+
+
+def price_split(z, w, change, n_boot=500, seed=2026):
+    """Price equation for a population average: selection Cov(w, z) / mean(w) and transformation E(w dz) / mean(w).
+
+    z: trait of every potential source; w: its number of copies; change: summed change (copy minus source)
+    over its copies. Returns a (3,) array (selection, transformation, total) and (2, 3) bootstrap 95% bounds,
+    resampling sources.
+    """
+    z, w, change = (np.asarray(a, dtype=float) for a in (z, w, change))
+
+    def terms(i):
+        selection = (w[i] * z[i]).sum() / w[i].sum() - z[i].mean()
+        transformation = change[i].sum() / w[i].sum()
+        return np.array([selection, transformation, selection + transformation])
+
+    rng = np.random.default_rng(seed)
+    boot = np.array([terms(rng.integers(len(z), size=len(z))) for _ in range(n_boot)])
+    return terms(np.arange(len(z))), np.percentile(boot, [2.5, 97.5], axis=0)
